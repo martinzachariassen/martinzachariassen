@@ -2,20 +2,23 @@
 # requires-python = ">=3.9"
 # dependencies = ["fonttools", "brotli"]
 # ///
-"""Render assets/banner-{light,dark}.svg: the animated mlz. lockup.
+"""Render assets/banner-{light,dark}.svg: the animated mlz.no lockup.
 
 GitHub shows an SVG in a README as an image, which runs no JavaScript and
 loads no external fonts. So the animation is plain CSS inside the SVG, and
-Plex Mono 700 is cut down to "mlz." and embedded. Colours and the font come
-from https://mlz.no/brand/brand.json, the same tokens as mlz.no.
+Plex Mono 700 is cut down to the letters of "mlz.no" and embedded. Colours
+and the font come from https://mlz.no/brand/brand.json, the same tokens as
+mlz.no.
 
 One loop of the animation:
 
   1. the mark rises in and its M is traced, then cut out of the square
   2. a cursor blinks, then types "mlz", gliding one cell per letter
-  3. the cursor shrinks into the period and the lockup holds
-  4. the period opens back into the cursor, which backspaces the word
-  5. the M closes, the mark lifts away and the loop starts over
+  3. the cursor shrinks into the period
+  4. it grows back out of the period, types "no" and goes away, and the
+     lockup holds
+  5. the cursor comes back and backspaces it all, period too
+  6. the M closes, the mark lifts away and the loop starts over
 
 With reduced motion (or no animation support) the lockup sits still.
 
@@ -41,10 +44,14 @@ BRAND_URL = "https://mlz.no/brand/brand.json"
 OUT = Path(__file__).resolve().parent.parent / "assets"
 
 
-# --- Layout, in pixels -------------------------------------------------------
+# --- Text and sizes, in pixels -----------------------------------------------
 
 WIDTH, HEIGHT = 1280, 240
-WORD = "mlz"
+TEXT = "mlz.no"
+DOT = TEXT.index(".")  # the period's cell: the cursor turns into it
+END = len(TEXT)  # the cell after the last letter, where the cursor rests
+HEAD = range(DOT)  # "mlz", typed before the period
+TAIL = range(DOT + 1, END)  # "no", typed after it
 
 # Lockup proportions from BRAND.md: text 0.85× the mark, gap 0.4× the mark.
 MARK = 112
@@ -52,21 +59,15 @@ FONT_SIZE = round(MARK * 0.85)
 GAP = round(MARK * 0.4)
 ADVANCE = FONT_SIZE * (0.6 - 0.03)  # one cell: Plex Mono is 600 units wide, tracked -0.03em
 
-# "mlz." plus the mark, centred in the banner.
-LOCKUP = MARK + GAP + ADVANCE * (len(WORD) + 1)
-MARK_X = round((WIDTH - LOCKUP) / 2)
-MARK_Y = (HEIGHT - MARK) // 2
-TEXT_X = MARK_X + MARK + GAP
-
-# The mark is drawn on a 32 × 32 grid, scaled up to MARK pixels.
+# The mark is drawn on a 32 × 32 grid, scaled up to MARK pixels. Its square
+# is inset by one unit on every side.
 GRID = MARK / 32
+INSET = 1 * GRID
 M_POINTS = "7,25 7,7 11.5,7 16,18.5 20.5,7 25,7 25,25"
 LIFT = 10 / GRID  # how far the mark rises in and lifts away: 10px, in grid units
 
 
 # --- Timeline, in seconds from the start of a loop ---------------------------
-
-LOOP = 6.1
 
 RISE_AT, RISE = 0.1, 0.9  # the mark rises in ("rise" on mlz.no)
 TRACE_AT, TRACE = 0.45, 0.8  # the M is drawn ...
@@ -74,33 +75,50 @@ TRACE_GONE = TRACE_AT + TRACE + 0.25  # ... and its line fades away
 CUT_AT, CUT = 0.95, 0.4  # the M is cut out while the line finishes
 
 CURSOR_AT, BLINK = 0.9, 0.35  # the cursor fades in and blinks once
-TYPED = (1.7, 1.84, 2.03)  # each letter; the gaps are uneven, like a hand
-CURSOR_BACK = TYPED[0] - 0.2  # the cursor is back just before the first letter
+TYPED_HEAD = (1.7, 1.84, 2.03)  # each letter of "mlz"; the gaps are uneven, like a hand
+CURSOR_BACK = TYPED_HEAD[0] - 0.2  # the cursor is back just before the first letter
 GLIDE = 0.07  # the cursor slides to the next cell
 
 SETTLE_AT, SETTLE = 2.4, 0.45  # the cursor shrinks into the period
 SETTLED = SETTLE_AT + SETTLE
-XFADE = 0.18  # cursor and period crossfade: the glyph is round, the cursor square
+XFADE = 0.12  # cursor and period crossfade, short: the glyph is round, the cursor square
+GROW = 0.35  # the cursor grows out of the period into a full cell
 
-OPEN_AT, GROW = 3.6, 0.4  # the period opens back into the cursor
-GROWN = OPEN_AT + XFADE + GROW
-DELETE_AT, DELETE_STEP = 4.35, 0.1  # backspacing, at key-repeat pace
-CURSOR_OUT = 4.7
-
-CLOSE_AT, CLOSE = 4.8, 0.25  # the M closes ...
-LEAVE_AT, LEAVE = 4.95, 0.45  # ... and the mark lifts away
-
+EMERGE_AT = SETTLED + 0.3  # a cursor grows out of the period into the next cell
+EMERGED = EMERGE_AT + XFADE + GROW
+TYPED_TAIL = (EMERGED + 0.2, EMERGED + 0.32)  # each letter of "no", uneven like "mlz"
 FADE = 0.12  # a soft blink edge
+REST_AT = TYPED_TAIL[-1] + 0.5  # the cursor goes away ...
+HOLD = 1.5  # ... and the finished lockup holds without it
+
+RETURN_AT = REST_AT + FADE + HOLD  # the cursor fades back in
+DELETE_AT, DELETE_STEP = RETURN_AT + 0.3, 0.1  # and backspaces it all, period too, at key-repeat pace
+CURSOR_OUT = DELETE_AT + END * DELETE_STEP + 0.05
+
+CLOSE_AT, CLOSE = CURSOR_OUT + 0.1, 0.25  # the M closes ...
+LEAVE_AT, LEAVE = CLOSE_AT + 0.15, 0.45  # ... and the mark lifts away
+LOOP = round(LEAVE_AT + LEAVE + 0.7, 2)  # a beat of nothing before it starts over
+
 EASE = "cubic-bezier(0.2, 0.7, 0.2, 1)"  # var(--ease) on mlz.no
 EASE_IN = "cubic-bezier(0.7, 0, 0.84, 0)"  # for exits
 PEN = "cubic-bezier(0.65, 0, 0.35, 1)"  # a pen stroke: starts and stops gently
 
 
-# --- Font --------------------------------------------------------------------
+def typed_at(cell):
+    """When the letter in `cell` is typed."""
+    return TYPED_HEAD[cell] if cell < DOT else TYPED_TAIL[cell - DOT - 1]
+
+
+def deleted_at(cell):
+    """When the character in `cell` is backspaced, from the end."""
+    return DELETE_AT + (END - 1 - cell) * DELETE_STEP
+
+
+# --- Font and layout ---------------------------------------------------------
 
 
 class Ink(NamedTuple):
-    """A glyph's ink box in pixels, y up from the baseline."""
+    """A glyph's ink box in pixels, x from the glyph origin, y up from the baseline."""
 
     left: float
     bottom: float
@@ -115,6 +133,14 @@ class Rect(NamedTuple):
     y: float
     width: float
     height: float
+
+
+class Layout(NamedTuple):
+    mark_x: float  # the mark's 32 × 32 grid, top left
+    mark_y: float
+    text_x: float  # the origin of the first cell
+    baseline: float
+    cursor: Rect  # in the first cell; x is relative to text_x
 
 
 def fetch(url):
@@ -136,7 +162,7 @@ def load_font(url, text):
     scale = FONT_SIZE / font["head"].unitsPerEm
     cmap = font.getBestCmap()
     ink = {}
-    for char in text:
+    for char in set(text):
         glyph = font["glyf"][cmap[ord(char)]]
         ink[char] = Ink(*(v * scale for v in (glyph.xMin, glyph.yMin, glyph.xMax, glyph.yMax)))
 
@@ -146,15 +172,23 @@ def load_font(url, text):
     return "data:font/woff2;base64," + base64.b64encode(buf.getvalue()).decode(), ink
 
 
-def place_text(ink):
-    """The baseline that centres the ink of the word on the mark, and the
-    cursor: as tall as the "l", standing on the baseline in the first cell
-    (its x is relative to TEXT_X)."""
+def layout(ink):
+    """Centre what is actually drawn, from the left edge of the mark's square
+    to the right edge of the last letter's ink, in the banner. The text
+    stands GAP from the mark, and the ink from its ascender to its baseline
+    is centred on the mark. The cursor is as tall as that ink and stands on
+    the baseline, in the middle of the cell."""
+    last = ink[TEXT[-1]]
+    span = (MARK - INSET) + GAP + (END - 1) * ADVANCE + last.right
+    mark_x = (WIDTH - span) / 2 - INSET
+    mark_y = (HEIGHT - MARK) / 2
+
     tallest = max(box.top for box in ink.values())  # the ascender of the l
-    baseline = round(HEIGHT / 2 + tallest / 2)
+    baseline = HEIGHT / 2 + tallest / 2
     width = FONT_SIZE * 0.5
     centre = FONT_SIZE * 0.3  # the middle of a 600-unit cell
-    return baseline, Rect(centre - width / 2, baseline - tallest, width, tallest)
+    cursor = Rect(centre - width / 2, baseline - tallest, width, tallest)
+    return Layout(mark_x, mark_y, mark_x + MARK + GAP, baseline, cursor)
 
 
 # --- CSS keyframes -----------------------------------------------------------
@@ -174,17 +208,18 @@ def fade(t, start, end, duration=FADE, curve="ease-in-out"):
 
 def keyframes(name, frames):
     rules = []
+    last = 0
     for t, css in frames:
+        assert last <= t <= LOOP, f"{name}: frame at {t:.2f}s is out of order"
+        last = t
         if "animation-timing-function" not in css:
             css += "; animation-timing-function: step-end"
         rules.append(f"  {t / LOOP * 100:.3f}% {{ {css}; }}")
     return f"@keyframes {name} {{\n" + "\n".join(rules) + "\n}"
 
 
-def animations(ink, baseline, cursor):
+def animations(ink, place):
     """The frames of every animation in the banner, by name."""
-    n = len(WORD)
-
     # The mark.
     below = f"opacity: 0; transform: translateY({LIFT:.2f}px) scale(0.96)"
     above = f"opacity: 0; transform: translateY({-LIFT:.2f}px) scale(0.96)"
@@ -213,16 +248,15 @@ def animations(ink, baseline, cursor):
         (LOOP, "opacity: 0"),
     ]
 
-    # Each letter shows from the moment it is typed until it is backspaced,
-    # which removes the letters from the end.
+    # Each letter shows from the moment it is typed until it is backspaced.
     letters = {
-        f"ch{i}": [
+        f"ch{cell}": [
             (0, "opacity: 0"),
-            (TYPED[i], "opacity: 1"),
-            (DELETE_AT + (n - 1 - i) * DELETE_STEP, "opacity: 0"),
+            (typed_at(cell), "opacity: 1"),
+            (deleted_at(cell), "opacity: 0"),
             (LOOP, "opacity: 0"),
         ]
-        for i in range(n)
+        for cell in [*HEAD, *TAIL]
     }
 
     # The cursor moves from cell to cell, and squeezes into the period's ink.
@@ -232,38 +266,51 @@ def animations(ink, baseline, cursor):
     def glide(t, src, dst):
         return [(t, ease(at(src))), (t + GLIDE, at(dst))]
 
-    dot = ink["."]
+    def type_word(cells):
+        # Each letter appears under the cursor as it glides off it.
+        return [frame for cell in cells for frame in glide(typed_at(cell), cell, cell + 1)]
+
+    def backspace(cells):
+        # Each character goes as the cursor glides back over it.
+        return [frame for cell in reversed(cells) for frame in glide(deleted_at(cell), cell + 1, cell)]
+
+    dot, cursor = ink["."], place.cursor
     on_dot = (
-        f"transform: translate({n * ADVANCE + dot.left - cursor.x:.2f}px, {baseline - dot.top - cursor.y:.2f}px) "
+        f"transform: translate({DOT * ADVANCE + dot.left - cursor.x:.2f}px, "
+        f"{place.baseline - dot.top - cursor.y:.2f}px) "
         f"scale({(dot.right - dot.left) / cursor.width:.4f}, {(dot.top - dot.bottom) / cursor.height:.4f})"
     )
     cursor_move = [
         (0, at(0)),
-        # Each letter appears under the cursor as it glides off it.
-        *[frame for i, t in enumerate(TYPED) for frame in glide(t, i, i + 1)],
-        (SETTLE_AT, ease(at(n))),
+        *type_word(HEAD),
+        (SETTLE_AT, ease(at(DOT))),
         (SETTLED, on_dot),
-        (OPEN_AT + XFADE, ease(on_dot)),
-        (GROWN, at(n)),
-        *[frame for k in range(n) for frame in glide(DELETE_AT + k * DELETE_STEP, n - k, n - 1 - k)],
+        (EMERGE_AT + XFADE, ease(on_dot)),
+        (EMERGED, at(DOT + 1)),
+        *type_word(TAIL),
+        *backspace(range(END)),
         (LOOP, at(0)),
     ]
 
-    # The cursor and the period crossfade where one turns into the other.
+    # The period appears as the cursor shrinks into it, and stays while a new
+    # cursor grows out of it and types "no". On the way out it is backspaced
+    # like the letters.
     cursor_blink = [
         (0, "opacity: 0"),
         *fade(CURSOR_AT, 0, 1),
         *fade(CURSOR_AT + BLINK, 1, 0),
         *fade(CURSOR_BACK, 0, 1),
         *fade(SETTLED - XFADE, 1, 0, XFADE, "linear"),
-        *fade(OPEN_AT, 0, 1, XFADE, "linear"),
+        *fade(EMERGE_AT, 0, 1, XFADE, "linear"),
+        *fade(REST_AT, 1, 0),
+        *fade(RETURN_AT, 0, 1),
         *fade(CURSOR_OUT, 1, 0),
         (LOOP, "opacity: 0"),
     ]
     period = [
         (0, "opacity: 0"),
         *fade(SETTLED - XFADE, 0, 1, XFADE, "linear"),
-        *fade(OPEN_AT, 1, 0, XFADE, "linear"),
+        (deleted_at(DOT), "opacity: 0"),
         (LOOP, "opacity: 0"),
     ]
 
@@ -283,18 +330,19 @@ def animations(ink, baseline, cursor):
 
 def svg(colors, font, ink):
     """The banner in one theme's `colors`."""
-    baseline, cursor = place_text(ink)
+    place = layout(ink)
     loop = f"{LOOP}s infinite"
-    css = "\n".join(keyframes(name, frames) for name, frames in animations(ink, baseline, cursor).items())
+    css = "\n".join(keyframes(name, frames) for name, frames in animations(ink, place).items())
 
-    cells = [(f"ch{i}", char) for i, char in enumerate(WORD)] + [("period", ".")]
     word = "".join(
-        f'<text class="{cls}" x="{TEXT_X + i * ADVANCE:.2f}" y="{baseline}">{char}</text>'
-        for i, (cls, char) in enumerate(cells)
+        f'<text class="{"period" if char == "." else f"ch{cell}"}" '
+        f'x="{place.text_x + cell * ADVANCE:.2f}" y="{place.baseline:.2f}">{char}</text>'
+        for cell, char in enumerate(TEXT)
     )
-    letters = "\n".join(f".ch{i} {{ animation: ch{i} {loop}; }}" for i in range(len(WORD)))
+    letters = "\n".join(f".ch{cell} {{ animation: ch{cell} {loop}; }}" for cell in [*HEAD, *TAIL])
+    cursor = place.cursor
 
-    return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDTH} {HEIGHT}" width="{WIDTH}" height="{HEIGHT}" role="img" aria-label="mlz.">
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDTH} {HEIGHT}" width="{WIDTH}" height="{HEIGHT}" role="img" aria-label="{TEXT}">
 <style>
 @font-face {{ font-family: "Plex"; font-weight: 700; src: url({font}) format("woff2"); }}
 svg {{ shape-rendering: geometricPrecision; text-rendering: geometricPrecision; }}
@@ -325,21 +373,21 @@ text {{ font-family: "Plex", ui-monospace, Menlo, monospace; font-weight: 700; f
   </mask>
 </defs>
 
-<g transform="translate({MARK_X} {MARK_Y}) scale({GRID})">
+<g transform="translate({place.mark_x:.2f} {place.mark_y:.2f}) scale({GRID})">
   <g class="mark">
     <rect x="1" y="1" width="30" height="30" rx="6" fill="{colors["fg"]}" mask="url(#m)"/>
   </g>
 </g>
 
 <g class="word">{word}</g>
-<rect class="cursor" x="{TEXT_X + cursor.x:.2f}" y="{cursor.y:.2f}" width="{cursor.width:.2f}" height="{cursor.height:.2f}"/>
+<rect class="cursor" x="{place.text_x + cursor.x:.2f}" y="{cursor.y:.2f}" width="{cursor.width:.2f}" height="{cursor.height:.2f}"/>
 </svg>
 """
 
 
 def main():
     brand = json.loads(fetch(BRAND_URL))
-    font, ink = load_font(brand["fonts"]["mono"]["files"][1], WORD + ".")
+    font, ink = load_font(brand["fonts"]["mono"]["files"][1], TEXT)
     OUT.mkdir(exist_ok=True)
     for theme in ("light", "dark"):
         path = OUT / f"banner-{theme}.svg"
